@@ -3,7 +3,7 @@ import datetime as dt
 import pytest
 
 from rabisco.config import C
-from rabisco.dates import age_display, delegate_display, due_display, due_sort_key, parse_quick
+from rabisco.dates import age_display, delegate_display, due_display, due_sort_key, parse_quick, parse_time_field, time_options
 
 NOW = dt.datetime(2026, 11, 24, 9, 30)  # terça-feira
 
@@ -83,3 +83,29 @@ def test_due_sort_key_sem_hora_depois_das_com_hora():
 ])
 def test_delegate_display(to, ago_days, expected):
     assert delegate_display(to, NOW.timestamp() - ago_days * 86400, NOW) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("14", (True, "14:00")),
+    ("9", (True, "09:00")),
+    ("14h", (True, "14:00")),
+    ("14h30", (True, "14:30")),
+    ("14:30", (True, "14:30")),
+    ("14.30", (True, "14:30")),
+    ("1430", (True, "14:30")),
+    ("930", (True, "09:30")),
+    ("0", (True, "00:00")),          # meia-noite agora é hora de verdade
+    ("sem hora", (True, None)),
+    ("", (True, None)),
+    ("24", (False, None)),
+    ("14:60", (False, None)),
+    ("14:3", (False, None)),
+    ("amanhã", (False, None)),
+])
+def test_parse_time_field(text, expected):
+    assert parse_time_field(text) == expected
+
+
+def test_time_options():
+    opts = time_options()
+    assert opts[0] == "07:00" and opts[1] == "07:30" and opts[-1] == "21:00"

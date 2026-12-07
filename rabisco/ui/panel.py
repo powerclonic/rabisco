@@ -15,7 +15,9 @@ from ..config import (
     APP_NAME, BOARD_WIDTH, C, DATA_DIR, EDGE, G_CLOSE, G_EXPAND, G_MORE, G_PIN, G_PINNED, G_SEARCH,
     GROUP_COLORS, INPUT_HELP, IS_WIN, LIST_WIDTH, MAX_HEIGHT, SLIDE, STATUS_LABEL, STATUSES,
 )
-from ..dates import due_display, is_overdue, make_due, next_weekday, parse_quick, split_due
+from ..dates import (
+    due_display, is_overdue, make_due, next_weekday, parse_quick, parse_time_field, split_due, time_options,
+)
 from ..sections import build_sections, quick_first
 from ..store import Group, Store, Task
 from ..winapi import get_autostart, set_autostart
@@ -533,6 +535,28 @@ class Panel(QWidget):
         self.store.postpone(tid, days)
         self._follow(tid)
 
+    def ask_due_time(self, tid: str) -> None:
+        """Define só a hora do prazo (sem prazo ainda: usa hoje)."""
+        t = self.store.get(tid)
+        if not t:
+            return
+        d, tm = split_due(t.due)
+        items = ["sem hora"] + time_options()
+        if tm and tm not in items:
+            items.insert(1, tm)
+        current = items.index(tm) if tm else 0
+        while True:
+            text, ok = QInputDialog.getItem(self, "Hora do prazo", "Hora (ex.: 14, 14h30, 14:30):",
+                                            items, current, True)
+            if not ok:
+                return
+            valid, value = parse_time_field(text)
+            if valid:
+                break
+            current = 0  # inválida: pergunta de novo
+        self.store.update_task(tid, due=make_due(d or dt.date.today(), value))
+        self._follow(tid)
+
     def _set_due_date(self, tid: str, d: dt.date):
         t = self.store.get(tid)
         if t:
@@ -716,6 +740,7 @@ class Panel(QWidget):
         today = dt.date.today()
         for label, days in (("Hoje", 0), ("Amanhã", 1), ("Próxima semana", 7)):
             dm.addAction(label, lambda *_, d=days: self._set_due_date(tid, today + dt.timedelta(days=d)))
+        dm.addAction("Hora…", lambda: self.ask_due_time(tid))
         dm.addSeparator()
         dm.addAction("Adiar 1 dia\tCtrl+→", lambda: self.postpone(tid, 1))
         dm.addAction("Adiar 1 semana", lambda: self.postpone(tid, 7))
