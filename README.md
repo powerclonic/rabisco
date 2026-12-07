@@ -117,7 +117,9 @@ Prazos **com hora** (`@amanhã 14h`) geram uma notificação do Windows na hora 
 
 ### Busca e adiar
 
-`Ctrl+F` filtra a vista atual (lista ou quadro) pelo título, descrição, pessoa ou grupo, sem ligar para acentos (`cafe` acha "café"); durante a busca as seções recolhidas abrem. `Ctrl+→` empurra o prazo um dia — se já venceu, conta a partir de hoje, e a hora é mantida; sem prazo vira amanhã. No botão direito → *Prazo* há também *Adiar 1 semana* e *Adiar pra segunda*.
+`Ctrl+F` filtra a vista atual (lista ou quadro) pelo título, descrição, pessoa ou grupo, sem ligar para acentos (`cafe` acha "café"); durante a busca as seções recolhidas abrem. `Ctrl+→` empurra o prazo um dia — se já venceu, conta a partir de hoje, e a hora é mantida; sem prazo vira amanhã. No botão direito → *Prazo* há também *Hora…* (muda só a hora), *Adiar 1 semana* e *Adiar pra segunda*.
+
+Nos detalhes, a hora do prazo é opcional: escolha na lista (de meia em meia hora) ou digite `14`, `14h30`, `14:30` ou `1430`; *sem hora* tira a hora. Escolher uma data ou hora já liga o prazo.
 
 ### Relatório de concluídas
 

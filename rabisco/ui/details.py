@@ -5,18 +5,75 @@ import datetime as dt
 import time
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QDate, Qt, QTime
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QSizePolicy, QTimeEdit, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ..config import G_BACK, G_DELETE, STATUS_LABEL, STATUSES
-from ..dates import make_due, split_due
+from ..dates import make_due, parse_time_field, split_due, time_options
 from .theme import dot_icon
 
 if TYPE_CHECKING:
     from .panel import Panel
+
+NO_TIME = "sem hora"
+
+
+class TimeField(QComboBox):
+    """Hora opcional: escolhe na lista ou digita (14, 14h, 14h30, 14:30, 1430). Vazio = sem hora.
+
+    Substitui o QTimeEdit com "00:00 = sem hora", que travava a edição: com o texto especial
+    na tela o Qt não aceitava digitação nem setas.
+    """
+
+    valueChanged = Signal(object)  # 'HH:MM' | None
+
+    def __init__(self):
+        super().__init__()
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.setCompleter(None)  # sem autocompletar "1" -> "10:00" de surpresa
+        self.setMaxVisibleItems(12)
+        self.addItem(NO_TIME)
+        self.addItems(time_options())
+        self.lineEdit().setPlaceholderText(NO_TIME)
+        self.setToolTip("Hora opcional: escolha na lista ou digite 14, 14h30, 14:30…")
+        self.setMinimumContentsLength(8)
+        self._value: str | None = None
+        self.activated.connect(lambda i: self._commit(self.itemText(i)))
+        self.lineEdit().editingFinished.connect(lambda: self._commit(self.currentText()))
+
+    def value(self) -> str | None:
+        return self._value
+
+    def set_value(self, value: str | None) -> None:
+        """Define sem emitir valueChanged (carregamento)."""
+        self._value = value
+        self._show()
+
+    def _show(self) -> None:
+        text = self._value or NO_TIME
+        i = self.findText(text)
+        self.blockSignals(True)
+        if i >= 0:
+            self.setCurrentIndex(i)
+        self.setEditText(text)
+        self.blockSignals(False)
+
+    def _commit(self, text: str) -> None:
+        ok, value = parse_time_field(text)
+        if not ok:  # inválido: volta ao valor anterior
+            self._show()
+            self.lineEdit().selectAll()
+            return
+        changed = value != self._value
+        self._value = value
+        self._show()
+        if changed:
+            self.valueChanged.emit(value)
+
 
 class DetailPage(QWidget):
     """Edição completa de uma tarefa. Tudo salva sozinho."""
@@ -102,13 +159,9 @@ class DetailPage(QWidget):
         self.date = QDateEdit()
         self.date.setCalendarPopup(True)
         self.date.setDisplayFormat("ddd, dd/MM/yyyy")
-        self.date.dateChanged.connect(self._save_due)
-        self.time = QTimeEdit()
-        self.time.setDisplayFormat("HH:mm")
-        self.time.setSpecialValueText("sem hora")  # 00:00 = sem hora
-        self.time.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.time.setToolTip("Hora opcional (00:00 = sem hora). Use as setas ou digite.")
-        self.time.timeChanged.connect(self._save_due)
+        self.date.dateChanged.connect(self._date_changed)
+        self.time = TimeField()
+        self.time.valueChanged.connect(self._time_chosen)
         due_row.addWidget(self.due_on)
         due_row.addWidget(self.date, 1)
         due_row.addWidget(self.time)
@@ -154,9 +207,7 @@ class DetailPage(QWidget):
         d, tm = split_due(t.due)
         self.due_on.setChecked(d is not None)
         self.date.setDate(QDate(d.year, d.month, d.day) if d else QDate.currentDate())
-        self.time.setTime(QTime.fromString(tm, "HH:mm") if tm else QTime(0, 0))
-        self.date.setEnabled(d is not None)
-        self.time.setEnabled(d is not None)
+        self.time.set_value(tm)
         self.status_btns[t.status].setChecked(True)
         self.quick.blockSignals(True)
         self.quick.setChecked(t.quick)
@@ -219,17 +270,26 @@ class DetailPage(QWidget):
         if not self.due_on.isChecked():
             return None
         q = self.date.date()
-        tm = self.time.time()
-        hhmm = None if (tm.hour() == 0 and tm.minute() == 0) else tm.toString("HH:mm")
-        return make_due(dt.date(q.year(), q.month(), q.day()), hhmm)
+        return make_due(dt.date(q.year(), q.month(), q.day()), self.time.value())
 
     def _save_due(self, *_):
         if not self._loading and self.tid:
             self.store.update_task(self.tid, due=self._current_due())
 
+    def _date_changed(self, *_):
+        # mexeu na data: já liga o prazo (sem precisar marcar o checkbox antes)
+        if not self._loading and not self.due_on.isChecked():
+            self.due_on.setChecked(True)  # salva via _due_toggled
+        else:
+            self._save_due()
+
+    def _time_chosen(self, value):
+        if value is not None and not self.due_on.isChecked():
+            self.due_on.setChecked(True)  # salva via _due_toggled
+        else:
+            self._save_due()
+
     def _due_toggled(self, on: bool):
-        self.date.setEnabled(on)
-        self.time.setEnabled(on)
         self._save_due()
 
     def _quick_due(self, days):
@@ -239,8 +299,6 @@ class DetailPage(QWidget):
         else:
             self.due_on.setChecked(True)
             self.date.setDate(QDate.currentDate().addDays(days))
-        self.date.setEnabled(self.due_on.isChecked())
-        self.time.setEnabled(self.due_on.isChecked())
         self._loading = False
         self._save_due()
 

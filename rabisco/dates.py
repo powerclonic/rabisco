@@ -46,6 +46,33 @@ def _parse_time(tok: str) -> str | None:
     return f"{int(m[1]):02d}:{int(m[2] or m[3] or 0):02d}"
 
 
+NO_TIME_WORDS = {"", "-", "--", "--:--", "sem hora", "sem", "nenhuma"}
+TIME_FIELD_RE = re.compile(r"^(\d{1,2})(?:\s*(?:h|:|\.)\s*(\d{1,2})?)?\s*h?$")
+TIME_FIELD_COMPACT_RE = re.compile(r"^(\d{1,2})(\d{2})$")  # 930, 1430
+
+
+def parse_time_field(text: str) -> tuple[bool, str | None]:
+    """Campo de hora dos detalhes -> (válido?, 'HH:MM' ou None = sem hora).
+
+    Aceita: '14', '9', '14h', '14h30', '14:30', '14.30', '1430', '930' e vazio / 'sem hora'.
+    """
+    t = " ".join(text.strip().lower().split())
+    if t in NO_TIME_WORDS:
+        return True, None
+    m = TIME_FIELD_RE.match(t) or TIME_FIELD_COMPACT_RE.match(t)
+    if not m:
+        return False, None
+    h, mi = int(m[1]), int(m[2] or 0)
+    if h > 23 or mi > 59 or (m[2] is not None and len(m[2]) == 1 and ":" in t):
+        return False, None
+    return True, f"{h:02d}:{mi:02d}"
+
+
+def time_options(start: int = 7, end: int = 21, step_min: int = 30) -> list[str]:
+    """Horários sugeridos na lista do campo de hora."""
+    return [f"{m // 60:02d}:{m % 60:02d}" for m in range(start * 60, end * 60 + 1, step_min)]
+
+
 def _parse_date(tok: str, today: dt.date) -> dt.date | None:
     t = tok.lower()
     if t == "hoje":
