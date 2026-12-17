@@ -193,6 +193,24 @@ def stylesheet() -> str:
     QMenu::item:selected {{ background:{C['card_hover']}; }}
     QMenu::item:disabled {{ color:{C['muted']}; }}
     QMenu::separator {{ height:1px; background:{C['border']}; margin:4px 8px; }}
+    QDialog {{ background:{C['bg']}; }}
+    QPlainTextEdit#field {{
+        background:{C['surface']}; border:1px solid {C['border']}; border-radius:6px; padding:4px 6px;
+        selection-background-color:{C['accent']}; selection-color:{C['bg']};
+    }}
+    QPlainTextEdit#field:focus {{ border-color:{C['accent']}; }}
+    QPushButton#btn {{
+        background:{C['card']}; border:1px solid {C['border']}; border-radius:6px; padding:5px 14px;
+    }}
+    QPushButton#btn:hover {{ background:{C['card_hover']}; }}
+    QPushButton#btn:disabled {{ color:{C['muted']}; }}
+    QPushButton#primary {{
+        background:{C['accent']}; color:{C['bg']}; border:none; border-radius:6px; padding:5px 14px;
+        font-weight:600;
+    }}
+    QPushButton#primary:hover {{ background:#FFD86A; }}
+    QLabel#error {{ color:{C['danger']}; }}
+    QLabel#ok {{ color:{C['done']}; }}
     QToolTip {{ background:{C['surface']}; color:{C['text']}; border:1px solid {C['border']}; padding:4px 6px; }}
     """
 

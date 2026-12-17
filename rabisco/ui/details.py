@@ -126,6 +126,30 @@ class DetailPage(QWidget):
         self.title.returnPressed.connect(lambda: self.notes.setFocus())
         lay.addWidget(self.title)
 
+        # vínculo com o Jira (só aparece em tarefas trazidas de lá)
+        self.jira_row = QFrame()
+        self.jira_row.setObjectName("chipRow")
+        jl = QHBoxLayout(self.jira_row)
+        jl.setContentsMargins(0, 0, 0, 0)
+        jl.setSpacing(4)
+        self.jira_label = QLabel()
+        self.jira_label.setObjectName("soft")
+        self.jira_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        jl.addWidget(self.jira_label, 1)
+        for label, tip, fn in (("Abrir no Jira", "Abre o card no navegador (Ctrl+O na lista)",
+                                lambda: self.panel.open_in_jira(self.tid)),
+                               ("Atualizar", "Busca o status atual deste card no Jira",
+                                self._refresh_jira)):
+            b = QPushButton(label)
+            b.setObjectName("link")
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(fn)
+            jl.addWidget(b)
+        self.jira_row.hide()
+        lay.addWidget(self.jira_row)
+
         self.notes = QPlainTextEdit()
         self.notes.setObjectName("notes")
         self.notes.setPlaceholderText("Descrição (opcional)")
@@ -227,8 +251,26 @@ class DetailPage(QWidget):
         if t.done_at:
             meta += f"  ·  feita em {time.strftime('%d/%m %H:%M', time.localtime(t.done_at))}"
         self.meta.setText(meta)
+        self.sync_jira()
         self._loading = False
         return True
+
+    def sync_jira(self) -> None:
+        t = self.store.get(self.tid)
+        if not t or not t.jira_key:
+            self.jira_row.hide()
+            return
+        self.jira_label.setText(f"Jira  {t.jira_key}  ·  {t.jira_status or '?'}")
+        tip = t.jira_url
+        if t.jira_synced:
+            tip += f"\nAtualizado em {time.strftime('%d/%m %H:%M', time.localtime(t.jira_synced))}"
+        self.jira_label.setToolTip(tip)
+        self.jira_row.show()
+
+    def _refresh_jira(self):
+        t = self.store.get(self.tid)
+        if t and t.jira_key:
+            self.panel.sync_jira([t.jira_key])
 
     def sync_groups(self) -> None:
         t = self.store.get(self.tid)
@@ -251,6 +293,7 @@ class DetailPage(QWidget):
         self.delegated.setChecked(t.delegated)
         self.delegated.blockSignals(False)
         self.delegate_to.setEnabled(t.delegated)
+        self.sync_jira()
 
     # salvar
     def _save_title(self, text: str):

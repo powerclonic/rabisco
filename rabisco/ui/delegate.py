@@ -8,16 +8,24 @@ from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import QLineEdit, QListWidget, QStyle, QStyledItemDelegate
 
-from ..config import C, G_BOLT, G_CAL, G_CHEVRON_DOWN, G_CHEVRON_RIGHT, G_DELEGATE
+from ..config import C, G_BOLT, G_CAL, G_CHEVRON_DOWN, G_CHEVRON_RIGHT, G_DELEGATE, G_OPEN
 from ..dates import age_display, delegate_display, due_display
 from ..sections import SECTION_BY_KEY
 from .roles import (
     ROLE_COLLAPSED, ROLE_COUNT, ROLE_DELEG_SINCE, ROLE_DELEG_TO, ROLE_DUE, ROLE_GCOLOR, ROLE_GNAME,
-    ROLE_ID, ROLE_KIND, ROLE_NOTES, ROLE_QUICK_SINCE, ROLE_SECTION, ROLE_STATUS,
+    ROLE_ID, ROLE_JIRA_CAT, ROLE_JIRA_KEY, ROLE_JIRA_STATUS, ROLE_KIND, ROLE_NOTES, ROLE_QUICK_SINCE,
+    ROLE_SECTION, ROLE_STATUS,
 )
 from .theme import icon_font, small_font
 
 HEADER_HEIGHT = 30
+JIRA_CAT_COLOR = {"new": C["soft"], "indeterminate": "#6CA0FF", "done": C["done"]}
+
+
+def jira_label(key: str, status: str, limit: int = 22) -> str:
+    if status and len(status) > limit:
+        status = status[:limit - 1].rstrip() + "…"
+    return f"{key} · {status}" if status else key
 
 
 def is_header(index) -> bool:
@@ -76,7 +84,11 @@ class CardDelegate(QStyledItemDelegate):
         quick_since = 0.0 if done else float(index.data(ROLE_QUICK_SINCE) or 0)
         deleg_since = float(index.data(ROLE_DELEG_SINCE) or 0)
         deleg_to = index.data(ROLE_DELEG_TO) or ""
-        key = (font.key(), width, title, notes, due, gname, gcolor, quick_since, deleg_since, deleg_to)
+        jira_key = index.data(ROLE_JIRA_KEY) or ""
+        jira_status = index.data(ROLE_JIRA_STATUS) or ""
+        jira_cat = index.data(ROLE_JIRA_CAT) or ""
+        key = (font.key(), width, title, notes, due, gname, gcolor, quick_since, deleg_since, deleg_to,
+               jira_key, jira_status, jira_cat)
         hit = self._cache.get(key)
         if hit is not None:
             return hit
@@ -97,13 +109,14 @@ class CardDelegate(QStyledItemDelegate):
         if notes:
             notes_y = y + 2
             y = notes_y + sh
-        if due or gname or quick_since or deleg_since:
+        if due or gname or quick_since or deleg_since or jira_key:
             meta_y = y + 4
             y = meta_y + sh
         info = SimpleNamespace(layout=layout, text_dy=text_dy, check_dy=check_dy, content=y,
                                tw=tw, notes=notes, notes_y=notes_y, due=due, gname=gname,
                                quick_since=quick_since, deleg_since=deleg_since, deleg_to=deleg_to,
-                               gcolor=gcolor, meta_y=meta_y, sf=sf)
+                               gcolor=gcolor, meta_y=meta_y, sf=sf, jira_key=jira_key,
+                               jira_status=jira_status, jira_cat=jira_cat)
         if len(self._cache) > 3000:
             self._cache.clear()
         self._cache[key] = info
@@ -200,6 +213,9 @@ class CardDelegate(QStyledItemDelegate):
             if info.deleg_since:
                 label, color = delegate_display(info.deleg_to, info.deleg_since)
                 chip(G_DELEGATE, label, C["muted"] if done else color)
+            if info.jira_key:
+                chip(G_OPEN, jira_label(info.jira_key, info.jira_status),
+                     C["muted"] if done else JIRA_CAT_COLOR.get(info.jira_cat, C["soft"]))
             if info.due:
                 chip(G_CAL, *due_display(info.due, done))
             if info.gname:

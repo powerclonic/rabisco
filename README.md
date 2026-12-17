@@ -44,6 +44,8 @@ O app fica no tray. Para abrir junto com o Windows: menu **⋯ → Iniciar com o
 | Mudar status (A fazer ↔ Fazendo ↔ Feito) | `Alt+←` / `Alt+→` |
 | Trocar de coluna no quadro | `←` / `→` |
 | Excluir | `Del` |
+| Sincronizar com o Jira | `F5` |
+| Abrir o card no Jira | `Ctrl+O` |
 | Desfazer exclusão ou conclusão | `Ctrl+Z` (ou o botão no rodapé) |
 | Mover entre colunas ou reordenar | arrastar e soltar |
 
@@ -143,9 +145,37 @@ Ontem
 
 Ao criar o primeiro grupo aparece uma barra de filtros (Tudo · Trabalho · Casa · +). Com um grupo selecionado, as tarefas novas entram nele. Botão direito no grupo: renomear, mudar cor ou excluir (as tarefas são mantidas).
 
+### Jira (só leitura)
+
+O Rabisco pode trazer suas tarefas do Jira para a lista. É **só leitura**: ele faz apenas consultas (GET) e nunca altera nada no Jira.
+
+**Configurar:** menu **⋯ → Jira → Configurar…**
+
+| Campo | O que pôr |
+| --- | --- |
+| URL | `https://empresa.atlassian.net` (Cloud) ou `https://jira.empresa.com` (Data Center / Server, com o caminho se houver, ex. `/jira`) |
+| Tipo | *Detectar pela URL* resolve na maioria dos casos (`*.atlassian.net` = Cloud) |
+| E-mail | só no Cloud |
+| Token | Data Center / Server: **Personal Access Token** (Perfil → Tokens de acesso pessoal), enviado como `Bearer`. Cloud: **API token** (id.atlassian.com → Segurança → Tokens de API), enviado com o e-mail em Basic auth |
+| JQL | quais tarefas trazer. Padrão: `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC` |
+| Grupo | grupo do Rabisco em que elas entram (padrão `Jira`; vazio = sem grupo) |
+
+*Testar conexão* chama `/myself` e mostra com quem você está conectado.
+
+**Usar:**
+
+- `F5` ou o botão de sincronizar no topo (aparece depois de configurar): roda o JQL, traz as novas e relê o status de todas as que já vieram (mesmo as que saíram do JQL, ex.: concluídas). Até 100 por vez.
+- O cartão mostra a chave e o status do Jira (`ABC-123 · Em andamento`), colorido pela categoria.
+- `Ctrl+O` na tarefa selecionada (ou botão direito → *Abrir no Jira*, ou nos detalhes) abre o card no navegador. *Atualizar do Jira* relê só aquele card.
+- Status: segue a categoria do Jira (*A fazer* → A fazer, *Em andamento* → Fazendo, *Itens concluídos* → Feito) **quando ela muda lá**. Se você mover a tarefa aqui e no Jira nada mudar, ela fica como você deixou.
+- Título e prazo também seguem o Jira, a não ser que você tenha mudado aqui.
+- `Del` numa tarefa do Jira faz a sincronização não trazer ela de volta (**⋯ → Jira → Trazer de volta os excluídos** desfaz). "Limpar feitas" arquiva normalmente; se reabrirem no Jira, voltam para a lista.
+
+**Onde fica o token:** em `%APPDATA%\Rabisco\jira.json`, separado do `dados.json` e fora do repositório, cifrado com a DPAPI do Windows (só o seu usuário, nesta máquina, consegue abrir). Ele não aparece em logs nem nas mensagens de erro. Para desligar a integração, apague esse arquivo.
+
 ## Dados
 
-Tudo fica em `%APPDATA%\Rabisco\dados.json` (salvo de forma atômica). Se o arquivo estiver corrompido ele é guardado como `dados.corrompido-<timestamp>.json` e o app começa limpo. Erros vão para `%APPDATA%\Rabisco\erro.log`, já que um `.pyw` não tem console.
+Tudo fica em `%APPDATA%\Rabisco\dados.json` (salvo de forma atômica); a configuração do Jira fica à parte, em `jira.json`. Se o arquivo estiver corrompido ele é guardado como `dados.corrompido-<timestamp>.json` e o app começa limpo. Erros vão para `%APPDATA%\Rabisco\erro.log`, já que um `.pyw` não tem console.
 
 O atalho global pode ser trocado editando `"hotkey"` em `dados.json` (ex.: `"Ctrl+Shift+Space"`, `"Win+Alt+N"`).
 
@@ -157,6 +187,7 @@ rabisco/
   app.py               instância única, tema, tray, atalho global, loop do Qt
   config.py            constantes, cores, caminhos, log de erros
   dates.py             prazos: digitação rápida e rótulos (sem Qt)
+  jira.py              Jira só leitura: config, token cifrado, busca por JQL (sem Qt)
   report.py            relatório de concluídas: períodos e texto (sem Qt)
   sections.py          agrupamento da lista em seções (sem Qt)
   store.py             tarefas, grupos, arquivo, persistência, desfazer
@@ -164,6 +195,7 @@ rabisco/
   ui/
     panel.py           janela principal (painel lateral, menus, animações)
     details.py         página de detalhes da tarefa
+    jira.py            janela de configuração do Jira e execução em segundo plano
     report.py          página do relatório de concluídas
     tasklist.py        lista de cartões com arrastar e soltar
     delegate.py        desenho dos cartões

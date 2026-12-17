@@ -3,25 +3,29 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QEvent, QParallelAnimationGroup, QPoint, QPropertyAnimation, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QActionGroup, QCursor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton,
+    QApplication, QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton,
     QSizePolicy, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from ..config import (
     APP_NAME, BOARD_WIDTH, C, DATA_DIR, EDGE, G_CLOSE, G_EXPAND, G_MORE, G_PIN, G_PINNED, G_SEARCH,
-    GROUP_COLORS, INPUT_HELP, IS_WIN, LIST_WIDTH, MAX_HEIGHT, SLIDE, STATUS_LABEL, STATUSES,
+    G_SYNC, GROUP_COLORS, INPUT_HELP, IS_WIN, JIRA_FILE, LIST_WIDTH, MAX_HEIGHT, SLIDE, STATUS_LABEL,
+    STATUSES, log_error,
 )
 from ..dates import (
     due_display, is_overdue, make_due, next_weekday, parse_quick, parse_time_field, split_due, time_options,
 )
 from ..sections import build_sections, quick_first
+from ..jira import MAX_IMPORT, JiraClient, SyncResult, load_config, save_config
 from ..store import Group, Store, Task
 from ..winapi import get_autostart, set_autostart
 from .details import DetailPage
+from .jira import JiraDialog, JiraRunner
 from .report import ReportPage
 from .tasklist import TaskList
 from .theme import dot_icon, glyph_icon
@@ -50,6 +54,15 @@ class Panel(QWidget):
         self._note_tid: str | None = None
         self._note_back: TaskList | None = None
         self._reminder_tid: str | None = None
+        self._flash_text: str | None = None  # aviso temporário no rodapé (ex.: resultado do Jira)
+
+        self.jira_cfg = load_config(JIRA_FILE)
+        self.jira = JiraRunner(self)
+        self.jira.finished.connect(self._jira_done)
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.setInterval(7000)
+        self._flash_timer.timeout.connect(self._end_flash)
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
@@ -124,6 +137,9 @@ class Panel(QWidget):
         head.addWidget(segbox)
         head.addSpacing(4)
 
+        self.btn_sync = self.icon_button(G_SYNC, "Sincronizar com o Jira (F5)")
+        self.btn_sync.clicked.connect(lambda: self.sync_jira())
+        head.addWidget(self.btn_sync)
         self.btn_pin = self.icon_button(G_PIN, "Sempre no topo", checkable=True)
         self.btn_pin.toggled.connect(self.set_pinned)
         self.btn_menu = self.icon_button(G_MORE, "Opções")
@@ -229,6 +245,7 @@ class Panel(QWidget):
 
         self.help = ShortcutsOverlay(card)
 
+        self._sync_jira_ui()
         self.btn_pin.blockSignals(True)
         self.btn_pin.setChecked(bool(self.store.settings["pinned"]))
         self.btn_pin.setText(G_PINNED if self.store.settings["pinned"] else G_PIN)
@@ -247,6 +264,7 @@ class Panel(QWidget):
         lst.delegateRequested.connect(self.store.toggle_delegated)
         lst.headerToggled.connect(self.store.toggle_collapsed)
         lst.deleteRequested.connect(self.delete_task)
+        lst.openRequested.connect(self.open_in_jira)
         lst.detailsRequested.connect(self.open_details)
         lst.editedText.connect(lambda tid, text: self.store.update_task(tid, text=text))
         lst.menuRequested.connect(lambda tid, pos, lst=lst: self._task_menu(lst, tid, pos))
@@ -297,6 +315,10 @@ class Panel(QWidget):
         m.addAction("Buscar…\tCtrl+F", self.open_search)
         m.addAction("Relatório de concluídas…\tCtrl+R", self.open_report)
         m.addAction("Novo grupo…", self._new_group_and_select)
+        jm = m.addMenu("Jira")
+        self.act_jira_sync = jm.addAction("Sincronizar agora\tF5", lambda: self.sync_jira())
+        jm.addAction("Configurar…", self.configure_jira)
+        self.act_jira_unhide = jm.addAction("", self._jira_unhide)
         self.act_undo = m.addAction("Desfazer\tCtrl+Z", self.undo)
         m.addAction("Atalhos de teclado\tF1", self.show_help)
         m.addAction("Abrir pasta de dados", self._open_data_dir)
@@ -321,6 +343,10 @@ class Panel(QWidget):
             self.act_autostart.setChecked(get_autostart())
             self.act_autostart.blockSignals(False)
         self.act_undo.setEnabled(self.store.can_undo())
+        self.act_jira_sync.setEnabled(self.jira_cfg.ready() and not self.jira.busy)
+        n_hidden = len(self.store.settings["jira_hidden"])
+        self.act_jira_unhide.setText(f"Trazer de volta os excluídos ({n_hidden})")
+        self.act_jira_unhide.setVisible(n_hidden > 0)
         self.act_toggle.setText("Esconder" if self.isVisible() and not self._hiding else "Mostrar")
         self.act_help.setText(f"Atalho global: {s['hotkey']}" if self.hotkey_ok
                               else "Atalho global indisponível")
@@ -362,6 +388,7 @@ class Panel(QWidget):
         sc("Ctrl+Return", self._ctrl_enter)
         sc("Ctrl+Enter", self._ctrl_enter)
         sc("F1", self.show_help)
+        sc("F5", lambda: self.sync_jira())
         sc("Ctrl+Q", self.quit_app)
         sc("Alt+0", lambda: self.set_filter("all"))
         for n in range(1, 10):
@@ -404,7 +431,9 @@ class Panel(QWidget):
         self.groupbar.set_groups(s.groups, s.settings["filter"], counts)
         self.groupbar.setVisible(bool(s.groups) and not self.page_open())
 
-        if query:
+        if self._flash_text:
+            pass  # aviso temporário (Jira) ocupa o rodapé
+        elif query:
             n = len(shown)
             self.counter.setText(f"{n} resultado{'s' if n != 1 else ''}")
         else:
@@ -439,7 +468,7 @@ class Panel(QWidget):
     def _tick(self):
         self._check_reminders()
         if self.isVisible():  # só repinta: não atrapalha uma edição em andamento
-            if not self._query():
+            if not self._query() and not self._flash_text:
                 self._update_counter(self.store.visible())
             for lst in (self.list_view, *(c.list for c in self.columns.values())):
                 lst.viewport().update()
@@ -759,11 +788,109 @@ class Panel(QWidget):
         gm.addSeparator()
         gm.addAction("Novo grupo…", lambda: self._new_group_for_task(tid))
 
+        if t.jira_key:
+            m.addSeparator()
+            m.addAction(f"Abrir {t.jira_key} no Jira\tCtrl+O", lambda: self.open_in_jira(tid))
+            m.addAction("Atualizar do Jira", lambda: self.sync_jira([t.jira_key]))
+            m.addSeparator()
         m.addAction("Copiar texto", lambda: QGuiApplication.clipboard().setText(
             t.text + (f"\n\n{t.notes}" if t.notes else "")))
         m.addSeparator()
         m.addAction("Excluir\tDel", lambda: self.delete_task(tid))
         m.exec(gpos)
+
+    # Jira (só leitura)
+    def _sync_jira_ui(self):
+        self.btn_sync.setVisible(self.jira_cfg.ready())
+        self.btn_sync.setEnabled(not self.jira.busy)
+
+    def _flash(self, text: str, color: str | None = None, sticky: bool = False, tip: str = ""):
+        """Mostra um aviso no lugar do contador do rodapé (some sozinho, a não ser que sticky)."""
+        self._flash_text = text
+        self.counter.setText(f"<span style='color:{color}'>{text}</span>" if color else text)
+        self.counter.setToolTip(tip or text)
+        if sticky:
+            self._flash_timer.stop()
+        else:
+            self._flash_timer.start()
+
+    def _end_flash(self):
+        self._flash_text = None
+        self.counter.setToolTip("")
+        self.refresh()
+
+    def configure_jira(self):
+        if not self.isVisible():
+            self.show_panel()
+        dlg = JiraDialog(self.jira_cfg, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        cfg = dlg.result_config()
+        try:
+            save_config(JIRA_FILE, cfg)
+        except OSError as e:
+            log_error(f"jira: não salvou a configuração ({e.__class__.__name__})")
+            self._flash("Não consegui salvar a configuração do Jira", C["danger"])
+            return
+        self.jira_cfg = cfg
+        self._sync_jira_ui()
+        if cfg.ready():
+            self.sync_jira()
+
+    def sync_jira(self, keys: list[str] | None = None):
+        """Sem `keys`: roda o JQL e relê as tarefas já trazidas. Com `keys`: só relê esses cards."""
+        if not self.jira_cfg.ready():
+            self.configure_jira()
+            return
+        if self.jira.busy:
+            return
+        cfg = replace(self.jira_cfg)  # cópia: a thread não enxerga mudanças no meio do caminho
+        if keys is None:
+            tracked = self.store.jira_keys()
+            job = lambda: JiraClient(cfg).sync(tracked)  # noqa: E731
+        else:
+            keys = list(keys)
+            job = lambda: SyncResult(tracked=JiraClient(cfg).by_keys(keys))  # noqa: E731
+        if self.jira.start("sync", job):
+            self.btn_sync.setEnabled(False)
+            self._flash("Sincronizando com o Jira…", C["muted"], sticky=True)
+
+    def _jira_done(self, _job: str, result, error):
+        self.jira.release()
+        self._sync_jira_ui()
+        if error:
+            log_error(f"jira: {error}")  # a mensagem nunca leva o token
+            self._flash(f"Jira: {error}", C["danger"], tip=error)
+            return
+        added, updated = self.store.apply_jira(result.issues, result.tracked, self.jira_cfg.group)
+        self.store.set_setting("jira_last_sync", time.time())
+        if added or updated:
+            parts = []
+            if added:
+                parts.append(f"{added} nova{'s' if added != 1 else ''}")
+            if updated:
+                parts.append(f"{updated} atualizada{'s' if updated != 1 else ''}")
+            msg = "Jira: " + ", ".join(parts)
+        else:
+            msg = "Jira: tudo em dia"
+        if result.truncated:
+            msg += f" (só as {MAX_IMPORT} primeiras do JQL)"
+        self._flash(msg, C["soft"])
+        if self.stack.currentWidget() is self.details:
+            self.details.sync_jira()
+
+    def _jira_unhide(self):
+        self.store.set_setting("jira_hidden", [])
+        if self.jira_cfg.ready():
+            self.sync_jira()
+
+    def open_in_jira(self, tid: str | None):
+        t = self.store.get(tid)
+        if not t or not t.jira_url:
+            return
+        url = QUrl(t.jira_url)
+        if url.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(url)
 
     # detalhes
     def page_open(self) -> bool:

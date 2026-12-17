@@ -8,3 +8,5 @@ venv/
 *.egg-info/
 build/
 dist/
+# config local do Jira (tem o token), por garantia
+jira.json
