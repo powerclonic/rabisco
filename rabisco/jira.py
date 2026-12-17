@@ -25,6 +25,9 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+# só o que está na sprint aberta (precisa do Jira Software, onde existe o campo sprint)
+SPRINT_JQL = ("assignee = currentUser() AND sprint in openSprints() "
+              "AND statusCategory != Done ORDER BY updated DESC")
 DEFAULT_GROUP = "Jira"
 MAX_IMPORT = 100          # teto de tarefas trazidas por sincronização (o JQL decide quais)
 PAGE = 50

@@ -101,3 +101,23 @@ def test_persiste_o_vinculo(store, tmp_path):
 def test_busca_acha_pela_chave(store):
     store.apply_jira([iss("ABC-42", "algo")], [])
     assert [t.jira_key for t in store.search(store.tasks, "abc-42")] == ["ABC-42"]
+
+
+def test_tirar_todas_do_jira_de_uma_vez(store):
+    store.apply_jira([iss("A-1"), iss("A-2")], [], "Jira")
+    store.set_status(by_key(store, "A-2").id, "done")
+    minha = store.add("minha")
+    assert store.remove_jira() == 2
+    assert [t.id for t in store.tasks] == [minha.id]
+    assert [t.jira_key for t in store.archive] == ["A-2"]   # a feita segue no relatório
+    assert store.undo() and len(store.tasks) == 3          # Ctrl+Z traz de volta
+    store.remove_jira()
+    store.apply_jira([iss("A-1")], [])                      # sync seguinte só traz o que o JQL pega
+    assert sorted(t.jira_key for t in store.tasks) == ["", "A-1"]
+    assert store.settings["jira_hidden"] == []
+
+
+def test_sync_nao_tira_nada_da_lista(store):
+    store.apply_jira([iss("A-1"), iss("A-2")], [])
+    store.apply_jira([iss("A-1")], [])                      # A-2 saiu do JQL: continua aqui
+    assert sorted(t.jira_key for t in store.tasks) == ["A-1", "A-2"]

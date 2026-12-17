@@ -318,6 +318,7 @@ class Panel(QWidget):
         jm = m.addMenu("Jira")
         self.act_jira_sync = jm.addAction("Sincronizar agora\tF5", lambda: self.sync_jira())
         jm.addAction("Configurar…", self.configure_jira)
+        self.act_jira_remove = jm.addAction("", self._jira_remove_all)
         self.act_jira_unhide = jm.addAction("", self._jira_unhide)
         self.act_undo = m.addAction("Desfazer\tCtrl+Z", self.undo)
         m.addAction("Atalhos de teclado\tF1", self.show_help)
@@ -347,6 +348,11 @@ class Panel(QWidget):
         n_hidden = len(self.store.settings["jira_hidden"])
         self.act_jira_unhide.setText(f"Trazer de volta os excluídos ({n_hidden})")
         self.act_jira_unhide.setVisible(n_hidden > 0)
+        n_jira = sum(1 for t in self.store.tasks if t.jira_key)
+        self.act_jira_remove.setText(f"Tirar da lista as tarefas do Jira ({n_jira})")
+        self.act_jira_remove.setToolTip("Sai tudo o que veio do Jira (Ctrl+Z desfaz). "
+                                        "A próxima sincronização traz de volta o que o JQL pegar.")
+        self.act_jira_remove.setVisible(n_jira > 0)
         self.act_toggle.setText("Esconder" if self.isVisible() and not self._hiding else "Mostrar")
         self.act_help.setText(f"Atalho global: {s['hotkey']}" if self.hotkey_ok
                               else "Atalho global indisponível")
@@ -878,6 +884,11 @@ class Panel(QWidget):
         self._flash(msg, C["soft"])
         if self.stack.currentWidget() is self.details:
             self.details.sync_jira()
+
+    def _jira_remove_all(self):
+        n = self.store.remove_jira()
+        if n:
+            self._offer_undo(f"{n} do Jira saí{'ram' if n != 1 else 'u'} da lista")
 
     def _jira_unhide(self):
         self.store.set_setting("jira_hidden", [])

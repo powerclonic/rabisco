@@ -157,14 +157,15 @@ O Rabisco pode trazer suas tarefas do Jira para a lista. É **só leitura**: ele
 | Tipo | *Detectar pela URL* resolve na maioria dos casos (`*.atlassian.net` = Cloud) |
 | E-mail | só no Cloud |
 | Token | Data Center / Server: **Personal Access Token** (Perfil → Tokens de acesso pessoal), enviado como `Bearer`. Cloud: **API token** (id.atlassian.com → Segurança → Tokens de API), enviado com o e-mail em Basic auth |
-| JQL | quais tarefas trazer. Padrão: `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC` |
+| JQL | quais tarefas trazer. Padrão: `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`. O botão *Só a sprint ativa* troca para `assignee = currentUser() AND sprint in openSprints() AND statusCategory != Done ORDER BY updated DESC` (precisa do Jira Software) |
 | Grupo | grupo do Rabisco em que elas entram (padrão `Jira`; vazio = sem grupo) |
 
 *Testar conexão* chama `/myself` e mostra com quem você está conectado.
 
 **Usar:**
 
-- `F5` ou o botão de sincronizar no topo (aparece depois de configurar): roda o JQL, traz as novas e relê o status de todas as que já vieram (mesmo as que saíram do JQL, ex.: concluídas). Até 100 por vez.
+- `F5` ou o botão de sincronizar no topo (aparece depois de configurar): roda o JQL, traz as novas e relê o status de todas as que já vieram (mesmo as que saíram do JQL, ex.: concluídas). Até 100 por vez. A sincronização nunca tira tarefas da lista.
+- **⋯ → Jira → Tirar da lista as tarefas do Jira** tira tudo o que veio do Jira de uma vez, com *Desfazer* no rodapé e `Ctrl+Z` (as feitas vão para o arquivo e seguem no relatório). Tarefas digitadas à mão ficam. A próxima sincronização traz de volta só o que o JQL pegar, então dá pra trocar o JQL e começar limpo.
 - O cartão mostra a chave e o status do Jira (`ABC-123 · Em andamento`), colorido pela categoria.
 - `Ctrl+O` na tarefa selecionada (ou botão direito → *Abrir no Jira*, ou nos detalhes) abre o card no navegador. *Atualizar do Jira* relê só aquele card.
 - Status: segue a categoria do Jira (*A fazer* → A fazer, *Em andamento* → Fazendo, *Itens concluídos* → Feito) **quando ela muda lá**. Se você mover a tarefa aqui e no Jira nada mudar, ela fica como você deixou.

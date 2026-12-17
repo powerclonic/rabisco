@@ -521,6 +521,21 @@ class Store(QObject):
             self._touch()
         return added, updated
 
+    def remove_jira(self) -> int:
+        """Tira da lista todas as tarefas vindas do Jira (as feitas vão pro arquivo).
+
+        Não marca como excluídas: a próxima sincronização traz de volta o que o JQL pegar.
+        As digitadas à mão ficam. Ctrl+Z desfaz.
+        """
+        gone = [t for t in self.tasks if t.jira_key]
+        if not gone:
+            return 0
+        self._snapshot()
+        self.tasks = [t for t in self.tasks if not t.jira_key]
+        self.archive.extend(t for t in gone if t.status == "done")  # feitas seguem no relatório
+        self._touch()
+        return len(gone)
+
     @staticmethod
     def _mirror_jira(t: Task, iss: JiraIssue, now: float) -> None:
         t.jira_id, t.jira_key, t.jira_url = iss.id, iss.key, iss.url

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..jira import DEFAULT_JQL, JiraClient, JiraConfig, JiraError
+from ..jira import DEFAULT_JQL, SPRINT_JQL, JiraClient, JiraConfig, JiraError
 
 KINDS = [("auto", "Detectar pela URL"), ("cloud", "Jira Cloud (e-mail + API token)"),
          ("server", "Data Center / Server (PAT)")]
@@ -103,6 +103,20 @@ class JiraDialog(QDialog):
         self.jql.setFixedHeight(64)
         self.jql.setToolTip(f"Quais tarefas trazer. Padrão:\n{DEFAULT_JQL}")
         form.addRow("JQL", self.jql)
+        presets = QHBoxLayout()
+        presets.setContentsMargins(0, 0, 0, 0)
+        for label, jql, tip in (
+                ("Só a sprint ativa", SPRINT_JQL,
+                 "Suas tarefas abertas na sprint em andamento (precisa do Jira Software)"),
+                ("Todas as minhas abertas", DEFAULT_JQL, "Suas tarefas abertas, de qualquer sprint")):
+            b = QPushButton(label)
+            b.setObjectName("link")
+            b.setToolTip(f"{tip}:\n{jql}")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, q=jql: self.jql.setPlainText(q))
+            presets.addWidget(b)
+        presets.addStretch(1)
+        form.addRow("", presets)
 
         self.group = self._field(cfg.group, "vazio = sem grupo")
         self.group.setToolTip("Grupo do Rabisco em que as tarefas do Jira entram (criado se não existir)")
