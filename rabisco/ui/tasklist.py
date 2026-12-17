@@ -15,7 +15,8 @@ from ..store import Group, Task
 from .delegate import CardDelegate
 from .roles import (
     MIME, ROLE_COLLAPSED, ROLE_COUNT, ROLE_DELEG_SINCE, ROLE_DELEG_TO, ROLE_DUE, ROLE_GCOLOR,
-    ROLE_GNAME, ROLE_ID, ROLE_KIND, ROLE_NOTES, ROLE_QUICK_SINCE, ROLE_SECTION, ROLE_STATUS,
+    ROLE_GNAME, ROLE_ID, ROLE_JIRA_CAT, ROLE_JIRA_KEY, ROLE_JIRA_STATUS, ROLE_KIND, ROLE_NOTES,
+    ROLE_QUICK_SINCE, ROLE_SECTION, ROLE_STATUS,
 )
 
 Sections = list[tuple[SectionInfo, list[Task]]]
@@ -40,6 +41,7 @@ class TaskList(QListWidget):
     statusStep = Signal(str, int)     # Alt+esquerda / Alt+direita: status anterior / próximo
     noteRequested = Signal(str)       # Shift+Espaço: concluir com comentário
     postponeRequested = Signal(str, int)  # Ctrl+direita / Ctrl+esquerda: prazo +1 / -1 dia
+    openRequested = Signal(str)       # Ctrl+O: abre o card do Jira no navegador
 
     CHECK_DELAY = 260  # ms mostrando o check antes do cartão mudar de lugar
 
@@ -129,6 +131,9 @@ class TaskList(QListWidget):
         it.setData(ROLE_QUICK_SINCE, float(t.quick_since or 0) if t.quick else 0.0)
         it.setData(ROLE_DELEG_SINCE, float(t.delegated_since or 0) if t.delegated else 0.0)
         it.setData(ROLE_DELEG_TO, t.delegated_to if t.delegated else "")
+        it.setData(ROLE_JIRA_KEY, t.jira_key)
+        it.setData(ROLE_JIRA_STATUS, t.jira_status)
+        it.setData(ROLE_JIRA_CAT, t.jira_category)
         g = groups.get(t.group) if show_group and t.group else None
         it.setData(ROLE_GNAME, g.name if g else "")
         it.setData(ROLE_GCOLOR, g.color if g else "")
@@ -142,6 +147,8 @@ class TaskList(QListWidget):
             tip += f"\nPra já desde {time.strftime('%d/%m %H:%M', time.localtime(t.quick_since))}"
         if t.done_at:
             tip += f"\nFeita em {time.strftime('%d/%m %H:%M', time.localtime(t.done_at))}"
+        if t.jira_key:
+            tip += f"\nJira: {t.jira_key} — {t.jira_status or '?'}  (Ctrl+O abre no navegador)"
         it.setToolTip(tip + "\nDuplo clique: detalhes  ·  !: pra já  ·  >: delegada")
         self.addItem(it)
         return t.id
@@ -297,6 +304,9 @@ class TaskList(QListWidget):
             return
         if tid and alt and k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             self.statusStep.emit(tid, -1 if k == Qt.Key.Key_Left else 1)
+            return
+        if tid and ctrl and k == Qt.Key.Key_O:
+            self.openRequested.emit(tid)
             return
         if tid and ctrl and k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             self.postponeRequested.emit(tid, -1 if k == Qt.Key.Key_Left else 1)

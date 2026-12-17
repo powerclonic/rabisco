@@ -14,4 +14,7 @@ ROLE_COUNT = ROLE_ID + 9         # cabeçalho: nº de tarefas
 ROLE_COLLAPSED = ROLE_ID + 10    # cabeçalho: recolhido?
 ROLE_DELEG_SINCE = ROLE_ID + 11  # float (0 = não delegada)
 ROLE_DELEG_TO = ROLE_ID + 12     # pra quem foi delegada ("" = não informado)
+ROLE_JIRA_KEY = ROLE_ID + 13     # chave do card no Jira ("" = tarefa local)
+ROLE_JIRA_STATUS = ROLE_ID + 14  # nome do status no Jira
+ROLE_JIRA_CAT = ROLE_ID + 15     # statusCategory: new | indeterminate | done
 MIME = "application/x-rabisco-task"

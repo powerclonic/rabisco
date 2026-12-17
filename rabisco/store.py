@@ -15,6 +15,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .config import DEFAULT_SETTINGS, GROUP_COLORS, STATUSES, log_error
 from .dates import due_datetime, shift_due, split_due
+from .jira import CATEGORY_TO_STATUS, JiraIssue
 
 REMIND_WINDOW = dt.timedelta(hours=24)  # prazo que passou há mais que isso não gera aviso
 
@@ -41,6 +42,15 @@ class Task:
     delegated_to: str = ""          # pra quem (opcional)
     delegated_since: float | None = None
     reminded: str | None = None     # prazo que já foi avisado (muda o prazo -> avisa de novo)
+    # vínculo com o Jira (só leitura): "" = tarefa local
+    jira_id: str = ""
+    jira_key: str = ""              # ex.: PROJ-123
+    jira_url: str = ""              # link do card no navegador
+    jira_status: str = ""           # nome do status no Jira
+    jira_category: str = ""         # statusCategory: new | indeterminate | done
+    jira_summary: str = ""          # último título visto no Jira (renomeou aqui -> não sobrescreve)
+    jira_due: str | None = None     # último prazo visto no Jira (idem)
+    jira_synced: float | None = None
 
 
 @dataclass
@@ -126,6 +136,8 @@ class Store(QObject):
             self.settings["collapsed"] = list(DEFAULT_SETTINGS["collapsed"])
         if self.settings["report_period"] not in ("today", "yesterday", "week", "month", "custom"):
             self.settings["report_period"] = DEFAULT_SETTINGS["report_period"]
+        if not isinstance(self.settings["jira_hidden"], list):
+            self.settings["jira_hidden"] = []
 
     def save_now(self) -> None:
         self._save_timer.stop()
@@ -176,14 +188,15 @@ class Store(QObject):
         return self.tasks if f == "all" else [t for t in self.tasks if t.group == f]
 
     def search(self, tasks: list[Task], query: str) -> list[Task]:
-        """Todas as palavras precisam aparecer no título, descrição, pessoa ou grupo."""
+        """Todas as palavras precisam aparecer no título, descrição, pessoa, grupo ou chave/status do Jira."""
         words = fold(query).split()
         if not words:
             return tasks
         gnames = {g.id: g.name for g in self.groups}
         out = []
         for t in tasks:
-            hay = fold(" ".join((t.text, t.notes, t.delegated_to, gnames.get(t.group, ""))))
+            hay = fold(" ".join((t.text, t.notes, t.delegated_to, gnames.get(t.group, ""),
+                                 t.jira_key, t.jira_status)))
             if all(w in hay for w in words):
                 out.append(t)
         return out
@@ -421,6 +434,11 @@ class Store(QObject):
             return False
         self._snapshot()
         self.tasks.remove(t)
+        if t.jira_key:  # excluiu um card do Jira: a próxima sincronização não traz de volta
+            hidden = self.settings["jira_hidden"]
+            if t.jira_key not in hidden:
+                hidden.append(t.jira_key)
+                del hidden[:-500]
         self._touch()
         return True
 
@@ -443,8 +461,105 @@ class Store(QObject):
         self.tasks, self.groups, self.archive = self._undo.pop()
         if self.settings["filter"] != "all" and not self.get_group(self.settings["filter"]):
             self.settings["filter"] = "all"
+        back = {t.jira_key for t in self.tasks if t.jira_key}  # desfez a exclusão: volta a sincronizar
+        self.settings["jira_hidden"] = [k for k in self.settings["jira_hidden"] if k not in back]
         self._touch()
         return True
+
+    # Jira (só leitura)
+    def jira_keys(self) -> list[str]:
+        """Chaves das tarefas do Jira que estão na lista (as arquivadas não são relidas)."""
+        return [t.jira_key for t in self.tasks if t.jira_key]
+
+    def apply_jira(self, issues: list[JiraIssue], tracked: list[JiraIssue] = (),
+                   group_name: str = "", now: float | None = None) -> tuple[int, int]:
+        """Junta o resultado de uma sincronização. -> (novas, atualizadas)
+
+        - `issues` (do JQL) que ainda não existem viram tarefas (menos as excluídas aqui com Del
+          e as que já estão concluídas no Jira).
+        - Status: segue o Jira quando a categoria muda lá (A fazer / Fazendo / Feito). Se você
+          moveu a tarefa aqui e no Jira nada mudou, fica como você deixou.
+        - Título e prazo: seguem o Jira, a não ser que você tenha mudado aqui.
+        """
+        now = now or time.time()
+        by_id: dict[str, Task] = {}
+        by_key: dict[str, Task] = {}
+        for t in (*self.tasks, *self.archive):
+            if t.jira_key:
+                by_key[t.jira_key] = t
+            if t.jira_id:
+                by_id[t.jira_id] = t
+        hidden = set(self.settings["jira_hidden"])
+        gid = None
+        added = updated = 0
+        dirty = False
+        seen: set[str] = set()
+        for iss in (*issues, *tracked):
+            if iss.key in seen:
+                continue
+            seen.add(iss.key)
+            t = (by_id.get(iss.id) if iss.id else None) or by_key.get(iss.key)
+            if t is None:
+                if iss.key in hidden or iss.category == "done":
+                    continue
+                if gid is None and group_name.strip():
+                    g = self.group_by_name(group_name) or self.add_group(group_name)
+                    gid = g.id if g else None
+                t = Task(text=iss.summary, status=CATEGORY_TO_STATUS.get(iss.category, "todo"),
+                         group=gid, due=iss.due)
+                if t.status == "done":
+                    t.done_at = now
+                self._mirror_jira(t, iss, now)
+                self.tasks.append(t)
+                added += 1
+                dirty = True
+                continue
+            changed = self._merge_jira(t, iss, now)
+            updated += changed
+            dirty = True
+        if dirty:
+            self._touch()
+        return added, updated
+
+    def remove_jira(self) -> int:
+        """Tira da lista todas as tarefas vindas do Jira (as feitas vão pro arquivo).
+
+        Não marca como excluídas: a próxima sincronização traz de volta o que o JQL pegar.
+        As digitadas à mão ficam. Ctrl+Z desfaz.
+        """
+        gone = [t for t in self.tasks if t.jira_key]
+        if not gone:
+            return 0
+        self._snapshot()
+        self.tasks = [t for t in self.tasks if not t.jira_key]
+        self.archive.extend(t for t in gone if t.status == "done")  # feitas seguem no relatório
+        self._touch()
+        return len(gone)
+
+    @staticmethod
+    def _mirror_jira(t: Task, iss: JiraIssue, now: float) -> None:
+        t.jira_id, t.jira_key, t.jira_url = iss.id, iss.key, iss.url
+        t.jira_status, t.jira_category = iss.status, iss.category
+        t.jira_summary, t.jira_due, t.jira_synced = iss.summary, iss.due, now
+
+    def _merge_jira(self, t: Task, iss: JiraIssue, now: float) -> bool:
+        """Atualiza uma tarefa já vinculada. -> mudou algo visível?"""
+        before = (t.text, t.status, t.due, t.jira_status, t.jira_key)
+        if iss.summary != t.jira_summary and t.text == t.jira_summary:
+            t.text = iss.summary
+        if iss.due != t.jira_due and t.due == t.jira_due:
+            t.due = iss.due
+        if iss.category != t.jira_category and iss.category in CATEGORY_TO_STATUS:
+            status = CATEGORY_TO_STATUS[iss.category]
+            archived = any(x is t for x in self.archive)
+            if archived and status != "done":  # reaberta no Jira: volta pra lista
+                self.archive = [x for x in self.archive if x is not t]
+                self.tasks.append(t)
+                archived = False
+            if not archived:
+                self._apply_status(t, status)
+        self._mirror_jira(t, iss, now)
+        return (t.text, t.status, t.due, t.jira_status, t.jira_key) != before
 
     # grupos
     def add_group(self, name: str) -> Group | None:
