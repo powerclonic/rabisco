@@ -18,6 +18,7 @@ ENTRY_SCRIPT = ROOT_DIR / "rabisco.pyw"
 DATA_DIR = Path(os.environ.get("APPDATA") or (Path.home() / ".config")) / APP_NAME
 DATA_FILE = DATA_DIR / "dados.json"
 LOG_FILE = DATA_DIR / "erro.log"
+JIRA_FILE = DATA_DIR / "jira.json"  # URL, JQL e token (cifrado); fora do dados.json e do repo
 SERVER_NAME = f"{APP_NAME}-{os.environ.get('USERNAME') or os.environ.get('USER') or 'user'}"
 
 # geometria do painel (px lógicos)
@@ -62,6 +63,8 @@ DEFAULT_SETTINGS = {
     "hotkey": "Ctrl+Alt+K",
     "reminders": True,     # notificação quando chega a hora do prazo
     "report_period": "week",  # today | yesterday | week | month | custom
+    "jira_hidden": [],     # cards do Jira excluídos aqui: a sincronização não traz de volta
+    "jira_last_sync": 0.0, # quando foi a última sincronização com o Jira
 }
 
 # Glifos da fonte Segoe Fluent Icons (Win11) / Segoe MDL2 Assets (Win10)
@@ -72,6 +75,7 @@ G_BOLT, G_PLAY, G_CLOCK, G_LIST, G_CHECK = "\uE945", "\uE768", "\uE823", "\uE8FD
 G_CHEVRON_DOWN, G_CHEVRON_RIGHT = "\uE70D", "\uE76C"
 G_DELEGATE = "\uE72D"  # Share
 G_SEARCH = "\uE721"
+G_SYNC, G_OPEN = "\uE895", "\uE8A7"  # Sync, OpenInNewWindow
 
 INPUT_HELP = ("Enter: adiciona  ·  Shift+Enter: em Fazendo  ·  Ctrl+Enter: abre detalhes  ·  F1: atalhos\n"
               "!  no começo: pra já (rápida, fazer o quanto antes)\n"
